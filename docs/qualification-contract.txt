@@ -186,7 +186,7 @@ from bare command startup. Every registered check, assertion and the
 gate's failure loop remained unchanged. Both owned roots were observed
 empty afterward. The gate still continues after an individual failure;
 its nested subprocess output capture has no hard memory bound. The
-exact bytes of that run are recorded in docs/qualification-evidence.md.
+exact bytes of that run remain in git history.
 
 - CI qualification: on each pull request and push to main, all 16 checks
   run on GitHub-hosted runners; nothing is excluded. The gate refuses to
@@ -197,6 +197,6 @@ Re-qualify with python3 checks.py in a safe owned environment, or the
 explicitly accepted scoped-directory invocation above. After any edit
 to the tool files, rerun the gate. Do not sweep
 a shared second-filesystem namespace merely to reproduce this command.
-See qualification-evidence.md for the evidence limits of the November 10
-accepted run; it is a dated record - several defects it lists are fixed
+The evidence limits of the November 10 accepted run remain in git
+history; it is a dated record - several defects it lists are fixed
 since - not a list of current defects.

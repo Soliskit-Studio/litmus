@@ -36,11 +36,9 @@ pushes to main. The disk-heavy R10 check remains local.
   inspection, staging lock, own-staging cleanup, published-path and
   path-resolution checks, recorder interrupts and git state, and the
   gate checks' own witnesses.
-- `docs/requirements.md` and `docs/decisions.md` - the numbered
-  requirements and the decision rows behind adopted changes.
-- `docs/qualification-evidence.md` - the November 10, 2026 evidence
-  record: executed-source hashes, the gate result, focused evidence and
-  the limits found then.
+- `docs/requirements.md` - the numbered requirements behind adopted
+  changes. Planned work is tracked in GitHub issues; the earlier decision
+  rows and the November 10, 2026 evidence record remain in git history.
 
 ## Requirements
 
