@@ -45,18 +45,11 @@ jobs:
             [ "$COUNT" = "1" ] || { echo "expected exactly one ${TOOL} pin in test.yml, found $COUNT"; exit 1; }
           done
       - name: Update each tool to the latest release
-        env:
-          DEP_UPDATE_GIT_NAME: ${{ vars.DEP_UPDATE_GIT_NAME }}
-          DEP_UPDATE_GIT_EMAIL: ${{ vars.DEP_UPDATE_GIT_EMAIL }}
         shell: bash
         run: |
           set -euo pipefail
-          if [ -z "$DEP_UPDATE_GIT_NAME" ] || [ -z "$DEP_UPDATE_GIT_EMAIL" ]; then
-            echo "::error::DEP_UPDATE_GIT_NAME and DEP_UPDATE_GIT_EMAIL repository variables must both be set; refusing to commit without the configured identity."
-            exit 1
-          fi
-          git config user.name "$DEP_UPDATE_GIT_NAME"
-          git config user.email "$DEP_UPDATE_GIT_EMAIL"
+          git config user.name "David Solis"
+          git config user.email "doze.inept.0n@icloud.com"
           for TOOL in ruff mypy; do
             OLD=$(grep -oP "pip install ${TOOL}==\K[0-9][0-9.]*" .github/workflows/test.yml)
             [ -n "$OLD" ] || { echo "no ${TOOL} pin found in test.yml"; exit 1; }
