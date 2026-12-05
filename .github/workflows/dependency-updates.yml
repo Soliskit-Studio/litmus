@@ -1,0 +1,119 @@
+name: Dependency updates
+
+# Daily dependency inventory over the lint and type-check pins in the Test
+# workflow. Builds maintenance/deps-* branches only; it never opens pull
+# requests and never commits to the default branch.
+#
+# Branches from this workflow are picked up and opened as pull requests by
+# the repository owner's automation so the full pull_request check gate runs
+# natively: events triggered by GITHUB_TOKEN do not start workflow runs, and
+# pull_request events from token-created PRs wait for manual run approval.
+# Branch pushes need no runs of their own because every pull request
+# workflow here is pull_request-gated.
+#
+# Design: ruff and mypy are pinned exact in .github/workflows/test.yml, and
+# PyPI's JSON API names the latest release of each, so no version parsing
+# decides what is "compatible". Each tool updates on its own branch so one
+# tool's broken release never blocks the other, and the new pin is installed
+# and its version read back before the branch is published.
+on:
+  schedule:
+    - cron: "7 16 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: dependency-updates
+  cancel-in-progress: false
+
+jobs:
+  inventory-and-branch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+      - name: Check the pin layout
+        run: |
+          set -euo pipefail
+          # Fail closed: each tool must be pinned exactly once in the Test
+          # workflow, or the update below could edit the wrong line silently.
+          for TOOL in ruff mypy; do
+            COUNT=$(grep -c "pip install ${TOOL}==" .github/workflows/test.yml)
+            [ "$COUNT" = "1" ] || { echo "expected exactly one ${TOOL} pin in test.yml, found $COUNT"; exit 1; }
+          done
+      - name: Update each tool to the latest release
+        env:
+          DEP_UPDATE_GIT_NAME: ${{ vars.DEP_UPDATE_GIT_NAME }}
+          DEP_UPDATE_GIT_EMAIL: ${{ vars.DEP_UPDATE_GIT_EMAIL }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$DEP_UPDATE_GIT_NAME" ] || [ -z "$DEP_UPDATE_GIT_EMAIL" ]; then
+            echo "::error::DEP_UPDATE_GIT_NAME and DEP_UPDATE_GIT_EMAIL repository variables must both be set; refusing to commit without the configured identity."
+            exit 1
+          fi
+          git config user.name "$DEP_UPDATE_GIT_NAME"
+          git config user.email "$DEP_UPDATE_GIT_EMAIL"
+          for TOOL in ruff mypy; do
+            OLD=$(grep -oP "pip install ${TOOL}==\K[0-9][0-9.]*" .github/workflows/test.yml)
+            [ -n "$OLD" ] || { echo "no ${TOOL} pin found in test.yml"; exit 1; }
+            LATEST=$(python3 -c "import json,urllib.request; print(json.load(urllib.request.urlopen('https://pypi.org/pypi/${TOOL}/json'))['info']['version'])")
+            [ -n "$LATEST" ] || { echo "PyPI named no latest ${TOOL} release"; exit 1; }
+            if [ "$OLD" = "$LATEST" ]; then
+              echo "${TOOL} is current ($OLD)"
+              continue
+            fi
+            # Fail closed: never publish a downgrade. The scheduled inventory
+            # only ever moves a pin forward.
+            python3 - "$OLD" "$LATEST" <<'PY'
+          import sys
+          from pip._vendor.packaging.version import Version
+          old, new = Version(sys.argv[1]), Version(sys.argv[2])
+          if new <= old:
+              sys.exit(f"latest {new} is not newer than the pinned {old}; refusing to move the pin backward")
+          PY
+            echo "${TOOL}: $OLD -> $LATEST"
+            # Fail closed: install the exact new release and read its
+            # version back before any branch mentions it.
+            pip install --quiet "${TOOL}==${LATEST}"
+            "$TOOL" --version | grep -F "$LATEST"
+            BRANCH="maintenance/deps-$(date +%Y%m%d)-${TOOL}-${LATEST}"
+            git checkout -b "$BRANCH" origin/main
+            TOOL="$TOOL" OLD="$OLD" NEW="$LATEST" python3 - <<'PY'
+          import os
+          import pathlib
+          import sys
+          path = pathlib.Path(".github/workflows/test.yml")
+          text = path.read_text()
+          old = f"pip install {os.environ['TOOL']}=={os.environ['OLD']}"
+          new = f"pip install {os.environ['TOOL']}=={os.environ['NEW']}"
+          if text.count(old) != 1:
+              sys.exit(f"expected exactly one {old!r} line in test.yml")
+          path.write_text(text.replace(old, new))
+          PY
+            # Post-edit guard: only the one pin line may change.
+            [ "$(git diff --name-only)" = ".github/workflows/test.yml" ] || { echo "unexpected files changed"; git diff --name-only; exit 1; }
+            [ "$(git diff -U0 | grep -c '^[+-]pip install')" = "2" ] || { echo "expected exactly one changed pin line"; exit 1; }
+            git add .github/workflows/test.yml
+            git commit -m "Bump ${TOOL} to ${LATEST}
+
+            Why: daily inventory found a newer ${TOOL} release
+            How: exact pin updated in the Test workflow; the release was
+            installed and its version read back before publishing
+            Tags: None"
+            git push -f origin "$BRANCH"
+            git checkout -
+            git branch -D "$BRANCH"
+            echo "${TOOL} $OLD -> $LATEST (branch $BRANCH)" >> updated.txt
+          done
+      - name: Summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "### Pin updates published"
+            if [ -s updated.txt ]; then sed 's/^/- /' updated.txt; else echo "- none"; fi
+          } >> "$GITHUB_STEP_SUMMARY"
