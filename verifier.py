@@ -38,7 +38,7 @@ import stat
 import sys
 import uuid
 from datetime import datetime, timezone
-from typing import TypedDict
+from typing import Any, TypedDict
 
 MANIFEST_VERSION = 1
 MANIFEST_FIELDS = {"version", "bundle", "created", "files"}
@@ -70,8 +70,6 @@ class Verdict(TypedDict):
 
 def verify(bundle_path: str) -> Verdict:
     reasons: list[str] = []
-    manifest_sha256: str | None = None
-    bundle_name: str | None = None
     # Check and read the same path the verdict names. The kernel resolves a
     # '..' after a symlink differently from abspath, so the raw path could
     # name another directory than the one bound and checked below.
@@ -79,24 +77,50 @@ def verify(bundle_path: str) -> Verdict:
 
     if not os.path.isdir(bundle_path):
         reasons.append("bundle path absent or not a directory")
-        return _verdict("INVALID", bundle_name, bundle_path, manifest_sha256, reasons)
+        return _verdict("INVALID", None, bundle_path, None, reasons)
 
     if os.path.islink(os.path.abspath(bundle_path)):
         reasons.append("bundle path is a symlink, not the published directory")
+        return _verdict("INVALID", None, bundle_path, None, reasons)
+
+    loaded = _load_manifest(bundle_path, reasons)
+    if loaded is None:
+        return _verdict("INVALID", None, bundle_path, None, reasons)
+    manifest, manifest_sha256 = loaded
+
+    bundle_name, files = _check_manifest(manifest, bundle_path, reasons)
+    if files is None:
         return _verdict("INVALID", bundle_name, bundle_path, manifest_sha256, reasons)
 
+    on_disk = _snapshot_disk(bundle_path, reasons)
+    if on_disk is None:
+        return _verdict("INVALID", bundle_name, bundle_path, manifest_sha256, reasons)
+
+    _check_files(bundle_path, files, on_disk, reasons)
+
+    return _verdict(
+        "VALID" if not reasons else "INVALID",
+        bundle_name,
+        bundle_path,
+        manifest_sha256,
+        reasons,
+    )
+
+
+def _load_manifest(bundle_path: str, reasons: list[str]) -> tuple[Any, str] | None:
+    """Read manifest.json, or record why it cannot be read and return None."""
     manifest_path = os.path.join(bundle_path, "manifest.json")
     try:
         manifest_mode = os.lstat(manifest_path).st_mode
     except FileNotFoundError:
         reasons.append("manifest.json missing")
-        return _verdict("INVALID", bundle_name, bundle_path, manifest_sha256, reasons)
+        return None
     except OSError as e:
         reasons.append(f"manifest.json could not be inspected: {e.strerror}")
-        return _verdict("INVALID", bundle_name, bundle_path, manifest_sha256, reasons)
+        return None
     if not stat.S_ISREG(manifest_mode):
         reasons.append("manifest.json is not a regular file")
-        return _verdict("INVALID", bundle_name, bundle_path, manifest_sha256, reasons)
+        return None
 
     try:
         with open(manifest_path, "rb") as f:
@@ -104,13 +128,22 @@ def verify(bundle_path: str) -> Verdict:
         manifest = json.loads(manifest_bytes.decode("utf-8"))
     except Exception as e:
         reasons.append(f"manifest unreadable: {e}")
-        return _verdict("INVALID", bundle_name, bundle_path, manifest_sha256, reasons)
+        return None
 
-    manifest_sha256 = hashlib.sha256(manifest_bytes).hexdigest()
+    return manifest, hashlib.sha256(manifest_bytes).hexdigest()
 
+
+def _check_manifest(
+    manifest: Any, bundle_path: str, reasons: list[str]
+) -> tuple[str | None, dict[str, Any] | None]:
+    """Validate manifest framing and entries; return (bundle name, files map).
+
+    The bundle name rides along even when the files map fails, because the
+    verdict still binds any name the manifest declared.
+    """
     if not isinstance(manifest, dict):
         reasons.append("manifest is not an object")
-        return _verdict("INVALID", bundle_name, bundle_path, manifest_sha256, reasons)
+        return None, None
     unknown = set(manifest) - MANIFEST_FIELDS
     if unknown:
         reasons.append(f"unknown manifest framing fields: {sorted(unknown)}")
@@ -121,8 +154,7 @@ def verify(bundle_path: str) -> Verdict:
     if type(version) is not int or version != MANIFEST_VERSION:
         reasons.append(f"unsupported manifest version: {version!r}")
     declared = manifest.get("bundle")
-    if isinstance(declared, str):
-        bundle_name = declared
+    bundle_name = declared if isinstance(declared, str) else None
     directory_name = os.path.basename(os.path.abspath(bundle_path))
     if not isinstance(declared, str) or not NAME_RE.fullmatch(declared):
         reasons.append(f"manifest bundle is not a valid bundle name: {declared!r}")
@@ -140,7 +172,7 @@ def verify(bundle_path: str) -> Verdict:
     files = manifest.get("files")
     if not isinstance(files, dict) or not files:
         reasons.append("manifest files map missing or empty")
-        return _verdict("INVALID", bundle_name, bundle_path, manifest_sha256, reasons)
+        return bundle_name, None
     for rel in sorted(files):
         entry = files[rel]
         if (
@@ -153,10 +185,13 @@ def verify(bundle_path: str) -> Verdict:
         ):
             reasons.append(f"malformed manifest entry: {rel}")
     if reasons:
-        return _verdict("INVALID", bundle_name, bundle_path, manifest_sha256, reasons)
+        return bundle_name, None
+    return bundle_name, files
 
-    listed = set(files)
-    on_disk = set()
+
+def _snapshot_disk(bundle_path: str, reasons: list[str]) -> set[str] | None:
+    """Walk the bundle, flag unaccounted content, return on-disk file paths."""
+    on_disk: set[str] = set()
     unreadable: list[OSError] = []
     for root, dirs, fns in os.walk(bundle_path, onerror=unreadable.append):
         dirs.sort()
@@ -178,8 +213,18 @@ def verify(bundle_path: str) -> Verdict:
         rel = os.path.relpath(str(error.filename), bundle_path)
         reasons.append(f"bundle directory unreadable: {rel}: {error.strerror}")
     if unreadable:
-        return _verdict("INVALID", bundle_name, bundle_path, manifest_sha256, reasons)
+        return None
+    return on_disk
 
+
+def _check_files(
+    bundle_path: str,
+    files: dict[str, Any],
+    on_disk: set[str],
+    reasons: list[str],
+) -> None:
+    """Compare the listed files against the disk and re-hash every match."""
+    listed = set(files)
     for rel in sorted(listed - on_disk):
         reasons.append(f"listed file absent: {rel}")
     for rel in sorted(on_disk - listed):
@@ -205,14 +250,6 @@ def verify(bundle_path: str) -> Verdict:
             reasons.append(f"hash mismatch: {rel}")
         elif entry["size"] != size:
             reasons.append(f"size mismatch: {rel}")
-
-    return _verdict(
-        "VALID" if not reasons else "INVALID",
-        bundle_name,
-        bundle_path,
-        manifest_sha256,
-        reasons,
-    )
 
 
 def _is_timestamp(value: object) -> bool:
