@@ -373,6 +373,18 @@ def run(
 
 def verify(destination: Path) -> dict[str, Any]:
     """Re-read a local session. Integrity only, not test correctness or authorship."""
+    session = _load_session(destination)
+    _check_bindings(destination, session)
+    receipt, profile = _load_bound_records(destination)
+    _check_consistency(session, profile, receipt)
+    _check_log(destination, receipt)
+    _check_attachments(destination, session, profile)
+    if session["evidence_status"] == "complete" and session["source_after"] is None:
+        raise ValueError("complete evidence without a final source observation")
+    return session
+
+
+def _load_session(destination: Path) -> dict[str, Any]:
     raw = regular_bytes(destination / "session.json", MAX_RECORD_BYTES)
     session = json.loads(raw)
     if not isinstance(session, dict) or session.get("version") != 1:
@@ -381,6 +393,10 @@ def verify(destination: Path) -> dict[str, Any]:
         raise ValueError("unsupported session version")
     if session.get("evidence_status") not in ("complete", "incomplete"):
         raise ValueError("invalid evidence status")
+    return session
+
+
+def _check_bindings(destination: Path, session: dict[str, Any]) -> None:
     for field, fixed_name in (("profile", "profile.json"), ("receipt", "receipt.json")):
         binding = session[field]
         if binding["path"] != fixed_name:
@@ -390,10 +406,19 @@ def verify(destination: Path) -> dict[str, Any]:
             != binding["sha256"]
         ):
             raise ValueError("session binding mismatch")
+
+
+def _load_bound_records(destination: Path) -> tuple[dict[str, Any], dict[str, Any]]:
     receipt = json.loads(regular_bytes(destination / "receipt.json", MAX_RECORD_BYTES))
     if set(receipt) != recorder.RECEIPT_FIELDS or receipt["version"] != 1:
         raise ValueError("unsupported receipt")
     profile = read_profile(destination / "profile.json")
+    return receipt, profile
+
+
+def _check_consistency(
+    session: dict[str, Any], profile: dict[str, Any], receipt: dict[str, Any]
+) -> None:
     if (
         session["repo_label"] != profile["repo"]
         or session["check"] != profile["check"]
@@ -422,6 +447,9 @@ def verify(destination: Path) -> dict[str, Any]:
         origin, final, receipt
     ):
         raise ValueError("observed checkout flag is not derivable")
+
+
+def _check_log(destination: Path, receipt: dict[str, Any]) -> None:
     output = receipt["output"]
     if output["path"] != "receipt.json.log":
         raise ValueError("unexpected log path")
@@ -448,6 +476,11 @@ def verify(destination: Path) -> dict[str, Any]:
         before.st_ctime_ns,
     ) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
         raise ValueError("log changed")
+
+
+def _check_attachments(
+    destination: Path, session: dict[str, Any], profile: dict[str, Any]
+) -> None:
     attachments = session["attachments"]
     if not isinstance(attachments, list) or len(attachments) > MAX_ARTIFACTS:
         raise ValueError("invalid attachments")
@@ -474,9 +507,6 @@ def verify(destination: Path) -> dict[str, Any]:
             or len(data) != item["bytes"]
         ):
             raise ValueError("attachment mismatch")
-    if session["evidence_status"] == "complete" and final is None:
-        raise ValueError("complete evidence without a final source observation")
-    return session
 
 
 def main() -> int:
