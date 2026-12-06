@@ -89,7 +89,7 @@ jobs:
           PY
             # Post-edit guard: only the one pin line may change.
             [ "$(git diff --name-only)" = ".github/workflows/test.yml" ] || { echo "unexpected files changed"; git diff --name-only; exit 1; }
-            [ "$(git diff -U0 | grep -c '^[+-]pip install')" = "2" ] || { echo "expected exactly one changed pin line"; exit 1; }
+            [ "$(git diff -U0 | grep -c '^[+-].*pip install')" = "2" ] || { echo "expected exactly one changed pin line"; exit 1; }
             git add .github/workflows/test.yml
             git commit -m "Bump ${TOOL} to ${LATEST}
 
