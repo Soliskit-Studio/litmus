@@ -41,10 +41,10 @@ jobs:
             echo "::error::DEP_UPDATE_PUSH_TOKEN repository secret must be set; the default workflow token cannot push workflow file changes."
             exit 1
           fi
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           token: ${{ secrets.DEP_UPDATE_PUSH_TOKEN }}
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
       - name: Check the pin layout
         run: |
           set -euo pipefail
@@ -107,7 +107,11 @@ jobs:
             How: exact pin updated in the Test workflow; the release was
             installed and its version read back before publishing
             Tags: None"
-            git push -f origin "$BRANCH"
+            if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
+              echo "$BRANCH is already published; nothing to push"
+            else
+              git push origin "$BRANCH"
+            fi
             git checkout -
             git branch -D "$BRANCH"
             echo "${TOOL} $OLD -> $LATEST (branch $BRANCH)" >> updated.txt
