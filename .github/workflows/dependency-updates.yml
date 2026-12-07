@@ -107,7 +107,11 @@ jobs:
             How: exact pin updated in the Test workflow; the release was
             installed and its version read back before publishing
             Tags: None"
-            git push -f origin "$BRANCH"
+            if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
+              echo "$BRANCH is already published; nothing to push"
+            else
+              git push origin "$BRANCH"
+            fi
             git checkout -
             git branch -D "$BRANCH"
             echo "${TOOL} $OLD -> $LATEST (branch $BRANCH)" >> updated.txt
