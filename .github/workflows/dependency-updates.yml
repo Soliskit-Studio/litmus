@@ -44,7 +44,7 @@ jobs:
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          token: ${{ secrets.DEP_UPDATE_PUSH_TOKEN }}
+          persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
       - name: Check the pin layout
         run: |
@@ -57,6 +57,8 @@ jobs:
           done
       - name: Update each tool to the latest release
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.DEP_UPDATE_PUSH_TOKEN }}
         run: |
           set -euo pipefail
           git config user.name "David Solis"
@@ -111,7 +113,7 @@ jobs:
             if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
               echo "$BRANCH is already published; nothing to push"
             else
-              git push origin "$BRANCH"
+              .github/scripts/push-branch.sh "$BRANCH"
             fi
             git checkout -
             git branch -D "$BRANCH"
