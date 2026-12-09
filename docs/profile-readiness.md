@@ -13,7 +13,7 @@ ordinary broader check, not a guessed focused pass.
 | salutant-source | npm test | Node26.13.0, target measurement provision step | WebKit or mutation results |
 | arx-web-logic | node --test scripts/web-logic.test.mjs | Node26.13.0, matching served logic source | DOM/browser/native/Reminders behavior |
 | arx-web-startup | node --test scripts/browser-startup.test.mjs | Node26.13.0, matching scripts | real browser startup, Mac UI |
-| tetris-delivery-unit | npm run test:delivery:unit | Node26.13.0 and target locked setup | release/browser/whole-game qualification |
+| tetris-delivery-unit | npm run test:delivery:unit | Node26.13.0, target locked setup and `npm run build` | release/browser/whole-game qualification |
 | profile-typecheck | npm run typecheck | Node26.13.0 and target locked deps | Next build, browser behavior |
 | site-unit | npm test | Node26.13.0 and target locked setup | Tetris publication qualification |
 

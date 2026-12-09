@@ -8,8 +8,9 @@ name: Dependency updates
 # the repository owner's automation so the full pull_request check gate runs
 # natively: events triggered by GITHUB_TOKEN do not start workflow runs, and
 # pull_request events from token-created PRs wait for manual run approval.
-# Branch pushes need no runs of their own because every pull request
-# workflow here is pull_request-gated.
+# A branch push starts the Credit workflow, which also runs on push; the
+# other workflows here are pull_request-gated and start no runs on the
+# branch push.
 #
 # Design: ruff and mypy are pinned exact in .github/workflows/test.yml, and
 # PyPI's JSON API names the latest release of each, so no version parsing
