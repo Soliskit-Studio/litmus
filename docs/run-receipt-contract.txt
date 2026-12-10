@@ -74,6 +74,9 @@ GUARANTEES
 - Exit propagation. Otherwise the recorder exits with the run's own
   code, or 128 plus the signal number when a signal ended the run. A
   staging cleanup failure after publication is a warning only.
+- Failed start. A command that cannot start publishes no receipt
+  and no log, and the recorder attempts to remove its staging folder
+  before reporting the original start error.
 - Interrupt. SIGINT, SIGTERM or SIGHUP sent to the recorder while the
   run is live sends a real SIGKILL to the run's whole process group;
   no receipt is published and the recorder exits 128 plus the signal
@@ -144,6 +147,14 @@ CHECK DEFINITIONS (what the gate's 10 checks verify)
   snapshot whose hash matches the published log.
 
 QUALIFICATION RUNS
+December 10, 2026: the 10-check gate passed 10 of 10 on the sources of
+this change via bare `python3 recorder-checks.py` startup, using CPython
+3.10.12 on unprivileged Linux x86-64. R10 ran locally under its
+bounded controls and terminated in 4.2 s with a bounded
+1,459,617,792-byte snapshot whose hash matches; no gate temp files
+remained after the run. The same tree passed the 114 unit tests, ruff
+check, ruff format --check (27 files) and mypy (6 source files).
+
 November 17, 2026: the 10-check gate passed 10 of 10 on the sources of
 this change via bare `python3 recorder-checks.py` startup, using CPython
 3.10.12 on unprivileged Linux x86-64. R10 ran locally under its

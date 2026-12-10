@@ -48,6 +48,7 @@ import json
 import math
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -272,6 +273,7 @@ def record(
             )
         except BaseException:
             signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+            shutil.rmtree(staging, ignore_errors=True)
             raise
         _live_group = proc.pid  # still masked: no handler runs before this
         try:

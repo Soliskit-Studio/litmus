@@ -46,6 +46,45 @@ class StagingRegressions(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
 
+    def test_command_that_cannot_start_leaves_no_staging_folder(self) -> None:
+        repo = self.root / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repo),
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@example.invalid",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "base",
+            ],
+            check=True,
+        )
+        before = sorted(os.listdir(repo))
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(Path(__file__).resolve().parent.parent / "recorder.py"),
+                str(repo / "rc.json"),
+                "--cwd",
+                str(repo),
+                "--",
+                str(repo / "no-such-command"),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(sorted(os.listdir(repo)), before)
+
     def test_unreadable_entry_does_not_erase_earlier_or_later_results(self) -> None:
         for name in (".staging-a", ".staging-b", ".staging-c"):
             path = self.root / name
