@@ -1,9 +1,9 @@
-# Diagnostic sessions (draft implementation contract)
+# Diagnostic sessions
 
-This addition is not yet qualified or published. Existing recorder receipt v1,
-bundle manifests and verifier contracts do not change. Recorder execution now
-has an optional LocalMirror object; its default wait path is unchanged. The
-changed recorder must be qualified and reviewed as changed source.
+The diagnostic command and its local tests are in this repository. This does
+not establish pilot adoption or production qualification. Existing recorder
+receipt v1, bundle manifests and verifier contracts do not change. Recorder
+execution has an optional LocalMirror object; its default wait path is unchanged.
 
 ## Current local slice
 
@@ -80,9 +80,9 @@ are observed before launch.
   malformed/missing evidence and failure-status tests. These are wrapper tests.
 - Explicit source and platform review. Mac support is not established by Linux
   tests. Bundle publication remains on the supported Linux x86-64 route.
-- Matching CI discovery and strict type-check inclusion for the new source/tests.
-  The credit guard currently rejects workflow-tree changes and requires its
-  separately trusted bootstrap review; do not bypass it.
+- CI discovery of the diagnostic tests remains open in issue #43. The strict
+  mypy configuration already includes diagnostic.py, local_mirror.py and
+  tests/test_diagnostic.py.
 - Per-repo runtime verification, measured overhead and real Node/browser/Mac CI
   adoption. Synthetic wrapper tests are not app runs.
 - Public output is a separate reviewed typed-fact export, never an automatic

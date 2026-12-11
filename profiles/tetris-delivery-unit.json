@@ -2,7 +2,7 @@
   "version": 1,
   "repo": "tetris-js",
   "check": "delivery-unit",
-  "scope": "Delivery unit checks only. No release, browser or whole-game verdict.",
+  "scope": "Requires npm run build in the target checkout before this check. Delivery unit checks only. No release, browser or whole-game verdict.",
   "argv": [
     "npm",
     "run",

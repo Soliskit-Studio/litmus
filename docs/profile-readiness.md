@@ -46,6 +46,6 @@ Local sessions on fresh clones, Node 26.13.0, no CI. Each is one observation, no
 - soliskit.github.io unit: exit 0, 2 tests, 0.2 s.
 - pinto typecheck: exit 0 after `npm ci --ignore-scripts`, 8.5 s.
 - profile typecheck: exit 0 after `npm ci --ignore-scripts`, 4.1 s. The check wrote an untracked tsconfig.tsbuildinfo, and the session recorded the checkout as changed.
-- tetris-js delivery-unit: exit 1 on a bare clone because `.release-evidence/release.json` was missing. After `npm ci --ignore-scripts` and `npm run build` it exited 0, 5 tests, 3.6 s. The profile needs that prerequisite stated.
+- tetris-js delivery-unit: exit 1 on a bare clone because `.release-evidence/release.json` was missing. After `npm ci --ignore-scripts` and `npm run build` it exited 0, 5 tests, 3.6 s. The build prerequisite is listed in the table above. Run it separately: the profile only runs `npm run test:delivery:unit`.
 
 Toolchain note: those sessions ran under Node 26.13.0 with npm 11.20.0. tetris-js declares `engines.npm >=12.2.0` and its workflows install npm 12.2.0. No `.npmrc` makes the engine strict, so npm only warned (EBADENGINE) and both Tetris runs used the older npm. The session records the PATH Node probe but not the npm version, so the npm version is a caller fact here, not a recorded one. Results on npm 12.2.0 were not observed.
