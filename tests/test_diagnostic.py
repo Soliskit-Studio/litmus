@@ -432,6 +432,10 @@ class DiagnosticTests(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(session["runtime"]["path_node_probe"], "unknown")
 
+    @unittest.skipIf(
+        os.environ.get("GITHUB_ACTIONS") == "true",
+        "live mirror is local-only in hosted CI",
+    )
     def test_live_fifo_matches_small_authoritative_log(self) -> None:
         fifo = self.root / "live"
         os.mkfifo(fifo, 0o600)
@@ -450,6 +454,10 @@ class DiagnosticTests(unittest.TestCase):
         finally:
             os.close(reader)
 
+    @unittest.skipIf(
+        os.environ.get("GITHUB_ACTIONS") == "true",
+        "live mirror is local-only in hosted CI",
+    )
     def test_live_fifo_backpressure_does_not_block_timeout(self) -> None:
         fifo = self.root / "live"
         os.mkfifo(fifo, 0o600)
@@ -468,6 +476,10 @@ class DiagnosticTests(unittest.TestCase):
         finally:
             os.close(reader)
 
+    @unittest.skipIf(
+        os.environ.get("GITHUB_ACTIONS") == "true",
+        "live mirror is local-only in hosted CI",
+    )
     def test_live_fifo_unavailable_preserves_command_failure(self) -> None:
         fifo = self.root / "live"
         os.mkfifo(fifo, 0o600)
@@ -478,6 +490,10 @@ class DiagnosticTests(unittest.TestCase):
         self.assertEqual(status, 7)
         self.assertEqual(session["mirror"]["status"], "incomplete")
 
+    @unittest.skipIf(
+        os.environ.get("GITHUB_ACTIONS") == "true",
+        "live mirror is local-only in hosted CI",
+    )
     def test_live_regular_sink_refused_without_writing(self) -> None:
         sink = self.root / "not-fifo"
         sink.write_bytes(b"preserve")
@@ -501,6 +517,10 @@ class DiagnosticTests(unittest.TestCase):
                 )
         self.assertFalse((self.repo / "ran").exists())
 
+    @unittest.skipIf(
+        os.environ.get("GITHUB_ACTIONS") == "true",
+        "live mirror is local-only in hosted CI",
+    )
     def test_active_mirror_interrupt_kills_child(self) -> None:
         fifo = self.root / "live"
         os.mkfifo(fifo, 0o600)
