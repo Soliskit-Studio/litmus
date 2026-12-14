@@ -4,44 +4,52 @@ name: Dependency updates
 # workflow. Builds maintenance/deps-* branches only; it never opens pull
 # requests and never commits to the default branch.
 #
+# Two jobs keep freshly fetched code away from write authority. The
+# inventory job holds only a read-only token: it installs each new release
+# and reads its version back, then emits plain version strings as outputs.
+# The publish job starts from a fresh pinned checkout of origin/main,
+# strictly re-validates those strings, applies the guarded pin edits with
+# its own static script, and holds the push token in its final push step
+# only. No output, artifact or file from the inventory job is executed or
+# trusted in the publish job. Because the pin lives in a workflow file, the
+# push still needs DEP_UPDATE_PUSH_TOKEN; the default workflow token cannot
+# push workflow file changes.
+#
 # Branches from this workflow are picked up and opened as pull requests by
 # the repository owner's automation so the full pull_request check gate runs
-# natively: events triggered by GITHUB_TOKEN do not start workflow runs, and
-# pull_request events from token-created PRs wait for manual run approval.
-# A branch push starts the Credit workflow, which also runs on push; the
-# other workflows here are pull_request-gated and start no runs on the
-# branch push.
+# natively.
 #
 # Design: ruff and mypy are pinned exact in .github/workflows/test.yml, and
 # PyPI's JSON API names the latest release of each, so no version parsing
 # decides what is "compatible". Each tool updates on its own branch so one
-# tool's broken release never blocks the other, and the new pin is installed
-# and its version read back before the branch is published.
+# tool's broken release never blocks the other.
 on:
   schedule:
     - cron: "7 16 * * *"
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: dependency-updates
   cancel-in-progress: false
 
 jobs:
-  inventory-and-branch:
+  inventory-and-verify:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # Read-only on purpose: this job installs and executes the newly fetched
+    # releases, so it must not hold write authority.
+    permissions:
+      contents: read
+    outputs:
+      update_available: ${{ steps.inv.outputs.update_available }}
+      ruff_old: ${{ steps.inv.outputs.ruff_old }}
+      ruff_new: ${{ steps.inv.outputs.ruff_new }}
+      mypy_old: ${{ steps.inv.outputs.mypy_old }}
+      mypy_new: ${{ steps.inv.outputs.mypy_new }}
     steps:
-      - name: Require the push token
-        env:
-          PUSH_TOKEN: ${{ secrets.DEP_UPDATE_PUSH_TOKEN }}
-        run: |
-          if [ -z "$PUSH_TOKEN" ]; then
-            echo "::error::DEP_UPDATE_PUSH_TOKEN repository secret must be set; the default workflow token cannot push workflow file changes."
-            exit 1
-          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -55,14 +63,12 @@ jobs:
             COUNT=$(grep -c "pip install ${TOOL}==" .github/workflows/test.yml)
             [ "$COUNT" = "1" ] || { echo "expected exactly one ${TOOL} pin in test.yml, found $COUNT"; exit 1; }
           done
-      - name: Update each tool to the latest release
+      - name: Inventory and verify the latest releases
+        id: inv
         shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.DEP_UPDATE_PUSH_TOKEN }}
         run: |
           set -euo pipefail
-          git config user.name "David Solis"
-          git config user.email "doze.inept.0n@icloud.com"
+          echo "update_available=false" >> "$GITHUB_OUTPUT"
           for TOOL in ruff mypy; do
             OLD=$(grep -oP "pip install ${TOOL}==\K[0-9][0-9.]*" .github/workflows/test.yml)
             [ -n "$OLD" ] || { echo "no ${TOOL} pin found in test.yml"; exit 1; }
@@ -75,55 +81,128 @@ jobs:
             # Fail closed: never publish a downgrade. The scheduled inventory
             # only ever moves a pin forward.
             python3 - "$OLD" "$LATEST" <<'PY'
-          import sys
-          from pip._vendor.packaging.version import Version
-          old, new = Version(sys.argv[1]), Version(sys.argv[2])
-          if new <= old:
-              sys.exit(f"latest {new} is not newer than the pinned {old}; refusing to move the pin backward")
-          PY
+            import sys
+            from pip._vendor.packaging.version import Version
+            old, new = Version(sys.argv[1]), Version(sys.argv[2])
+            if new <= old:
+                sys.exit(f"latest {new} is not newer than the pinned {old}; refusing to move the pin backward")
+            PY
             echo "${TOOL}: $OLD -> $LATEST"
             # Fail closed: install the exact new release and read its
-            # version back before any branch mentions it.
+            # version back before any branch mentions it. This job holds a
+            # read-only token, so a bad release gets no write access here.
             pip install --quiet "${TOOL}==${LATEST}"
             "$TOOL" --version | grep -F "$LATEST"
-            BRANCH="maintenance/deps-$(date +%Y%m%d)-${TOOL}-${LATEST}"
+            {
+              echo "${TOOL}_old=$OLD"
+              echo "${TOOL}_new=$LATEST"
+              echo "update_available=true"
+            } >> "$GITHUB_OUTPUT"
+          done
+
+  publish:
+    needs: inventory-and-verify
+    if: needs.inventory-and-verify.outputs.update_available == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The push below authenticates with DEP_UPDATE_PUSH_TOKEN, so the job's
+    # own token stays read-only.
+    permissions:
+      contents: read
+    env:
+      RUFF_OLD: ${{ needs.inventory-and-verify.outputs.ruff_old }}
+      RUFF_NEW: ${{ needs.inventory-and-verify.outputs.ruff_new }}
+      MYPY_OLD: ${{ needs.inventory-and-verify.outputs.mypy_old }}
+      MYPY_NEW: ${{ needs.inventory-and-verify.outputs.mypy_new }}
+    steps:
+      # Trusted publication checkout: a fresh, pinned checkout of
+      # origin/main. Nothing from the inventory job's runner is reused.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate the inventory outputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Job outputs are data from another job: accept only plain
+          # dotted-numeric versions, and only forward moves.
+          : > tools-to-update.txt
+          check_pair() {
+            local tool="$1" old="$2" new="$3"
+            if [ -z "$old" ] && [ -z "$new" ]; then return 0; fi
+            [[ "$old" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "unexpected ${tool} old format: $old"; exit 1; }
+            [[ "$new" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "unexpected ${tool} new format: $new"; exit 1; }
+            IFS=. read -r o1 o2 o3 <<< "$old"
+            IFS=. read -r n1 n2 n3 <<< "$new"
+            [ "$((10#$n1 * 1000000 + 10#$n2 * 1000 + 10#$n3))" -gt "$((10#$o1 * 1000000 + 10#$o2 * 1000 + 10#$o3))" ] || { echo "${tool}: $new is not newer than $old"; exit 1; }
+            echo "$tool $old $new" >> tools-to-update.txt
+          }
+          check_pair ruff "$RUFF_OLD" "$RUFF_NEW"
+          check_pair mypy "$MYPY_OLD" "$MYPY_NEW"
+          [ -s tools-to-update.txt ] || { echo "inventory reported an update but named no tool"; exit 1; }
+      - name: Apply the pin edits and commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "David Solis"
+          git config user.email "doze.inept.0n@icloud.com"
+          : > push-list.txt
+          while read -r TOOL OLD NEW; do
+            # Fail closed: the pin must still match the inventory's reading,
+            # and the edit script below is static workflow text, not data
+            # from the other job.
+            COUNT=$(grep -cF "pip install ${TOOL}==${OLD}" .github/workflows/test.yml)
+            [ "$COUNT" = "1" ] || { echo "${TOOL} pin moved since inventory; restart the run"; exit 1; }
+            BRANCH="maintenance/deps-$(date +%Y%m%d)-${TOOL}-${NEW}"
             git checkout -b "$BRANCH" origin/main
-            TOOL="$TOOL" OLD="$OLD" NEW="$LATEST" python3 - <<'PY'
-          import os
-          import pathlib
-          import sys
-          path = pathlib.Path(".github/workflows/test.yml")
-          text = path.read_text()
-          old = f"pip install {os.environ['TOOL']}=={os.environ['OLD']}"
-          new = f"pip install {os.environ['TOOL']}=={os.environ['NEW']}"
-          if text.count(old) != 1:
-              sys.exit(f"expected exactly one {old!r} line in test.yml")
-          path.write_text(text.replace(old, new))
-          PY
+            TOOL="$TOOL" OLD="$OLD" NEW="$NEW" python3 - <<'PY'
+            import os
+            import pathlib
+            import sys
+            path = pathlib.Path(".github/workflows/test.yml")
+            text = path.read_text()
+            old = f"pip install {os.environ['TOOL']}=={os.environ['OLD']}"
+            new = f"pip install {os.environ['TOOL']}=={os.environ['NEW']}"
+            if text.count(old) != 1:
+                sys.exit(f"expected exactly one {old!r} line in test.yml")
+            path.write_text(text.replace(old, new))
+            PY
             # Post-edit guard: only the one pin line may change.
             [ "$(git diff --name-only)" = ".github/workflows/test.yml" ] || { echo "unexpected files changed"; git diff --name-only; exit 1; }
             [ "$(git diff -U0 | grep -c '^[+-].*pip install')" = "2" ] || { echo "expected exactly one changed pin line"; exit 1; }
             git add .github/workflows/test.yml
-            git commit -m "Bump ${TOOL} to ${LATEST}
+            git commit -m "Bump ${TOOL} to ${NEW}
 
             Why: daily inventory found a newer ${TOOL} release
             How: exact pin updated in the Test workflow; the release was
-            installed and its version read back before publishing
+            installed and its version read back in the read-only inventory
+            job before publishing
             Tags: None"
+            echo "$BRANCH" >> push-list.txt
+            git checkout -
+          done < tools-to-update.txt
+      - name: Push updated branches
+        # The only step that holds the push token. It pushes branches built
+        # above from validated inputs; push-branch.sh comes from the trusted
+        # checkout of origin/main.
+        env:
+          GH_TOKEN: ${{ secrets.DEP_UPDATE_PUSH_TOKEN }}
+        run: |
+          set -euo pipefail
+          # Fail closed here: this step is the only place the token exists.
+          [ -n "$GH_TOKEN" ] || { echo "::error::DEP_UPDATE_PUSH_TOKEN repository secret must be set; the default workflow token cannot push workflow file changes."; exit 1; }
+          while read -r BRANCH; do
             if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
               echo "$BRANCH is already published; nothing to push"
             else
               .github/scripts/push-branch.sh "$BRANCH"
             fi
-            git checkout -
-            git branch -D "$BRANCH"
-            echo "${TOOL} $OLD -> $LATEST (branch $BRANCH)" >> updated.txt
-          done
+          done < push-list.txt
       - name: Summary
         if: always()
         shell: bash
         run: |
           {
             echo "### Pin updates published"
-            if [ -s updated.txt ]; then sed 's/^/- /' updated.txt; else echo "- none"; fi
+            if [ -s tools-to-update.txt ]; then sed 's/^/- /' tools-to-update.txt; else echo "- none"; fi
           } >> "$GITHUB_STEP_SUMMARY"
