@@ -1,23 +1,22 @@
 # Pull Request
 
-A checklist for change class, behavior, and safeguards.
-
 ## What this changes
 
-<!-- Complete this description: replace the four question prompts with answers after their bold labels. Select all applicable classes; do not combine No Class Needed with another class. The guarantees these classes refer to live in docs/qualification-contract.txt and docs/run-receipt-contract.txt. -->
-
+<!-- Describe the change. Select all applicable classes. No Class Needed and Test Change each stand alone. In Review questions, replace the prompts with answers. Do not use code fences, indented code, HTML elements, or nested headings in the description. -->
 
 ## Class
 
-* [ ] **Refactor:** tool code changes, behavior does not. Contract entries are unchanged and the gates pass; checks change only to follow renamed or moved code.
-* [ ] **Bug Fix:** tool code is brought back in line with an existing contract entry. Which entry, and which check failed before the fix?
-* [ ] **Intentional Change:** behavior is added, changed or removed. Which contract entries changed in the same commit, and which checks now check them?
-* [ ] **Clarification:** contract entries now describe behavior the tools already have. Which entries, and which checks check them?
-* [ ] **No Class Needed:** no tool code (`*.py` at the repo root) and no contract entries change. The review questions still apply.
+* [ ] **Refactor:** Project code changes without changing behavior. Requirement or contract entries stay the same, the tests pass, and tests change only to follow renamed or moved code.
+* [ ] **Bug Fix:** Project code is brought back in line with an existing requirement or contract. Name it and the test that failed before the fix.
+* [ ] **Intentional Change:** Behavior is added, changed, or removed. Name the requirement or contract entries changed in the same commit, where maintained, and the tests that now check the behavior.
+* [ ] **Clarification:** Docs, comments, or requirement or contract entries describe behavior the project already has. Name the entries and tests that check it.
+* [ ] **Test Change:** Only test paths change. Name the existing requirement or contract and the related tests in the Review questions.
+* [ ] **No Class Needed:** No project code or requirement or contract entries change. Changes under public/ and tests/ always need a class. The review questions still apply.
 
 ## Review questions
 
-* **Behavior:** does this change what the tools accept, record, publish or verify? If so, which contract entries changed in the same commit?
-* **Protection:** does this loosen, remove or move a runtime check, or a check that proves one works? If so, which contract change allows it and what replaces it, or which check proves the same input still gets the same outcome at the same boundary? Types don't count.
-* **Gates:** does this lower or remove the existing check, review, privacy or zero-cost gates? That is not allowed.
-* **Description:** is any new behavior described by a contract entry and a check? Behavior that isn't has no guarantee.
+* **Behavior:** Does this change what the project does or what people see, do, save, share, or control? If so, which tests and, where maintained, requirement or contract entries changed in the same commit?
+* **Protection:** Does this loosen, remove, or move a runtime check or a test that proves it works? If so, what requirement or contract change allows it where one is maintained, and what replaces it or proves the same input gets the same outcome at the same boundary? Types don't count.
+* **Gates:** Does this lower or remove any existing build, behavior-test, review, privacy, or zero-cost check, including any named in repository requirements or contracts? That is not allowed.
+* **Description:** Is any new behavior covered by a test and, where maintained, by a requirement or contract entry? Behavior that isn't covered has no guarantee.
+<!-- For Test Change, add two separate bullets below: `* **Requirement or contract:**` with the existing rule, and `* **Related tests:**` with the names or paths of the affected tests. -->
