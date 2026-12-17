@@ -142,10 +142,18 @@ jobs:
           [ -s tools-to-update.txt ] || { echo "inventory reported an update but named no tool"; exit 1; }
       - name: Apply the pin edits and commit
         shell: bash
+        env:
+          BYLINE_IDENTITY: ${{ vars.BYLINE_IDENTITY }}
         run: |
           set -euo pipefail
-          git config user.name "David Solis"
-          git config user.email "doze.inept.0n@icloud.com"
+          # The commit identity, as Name <email>, from the BYLINE_IDENTITY variable
+          identity_pattern='^([^<>]*[^<>[:space:]]) <([^<>[:space:]@]+@[^<>[:space:]@]+)>$'
+          [[ "${BYLINE_IDENTITY:-}" =~ $identity_pattern ]] || {
+            echo "::error::The BYLINE_IDENTITY variable must be set to Name <email>; refusing to commit without it."
+            exit 1
+          }
+          git config user.name "${BASH_REMATCH[1]}"
+          git config user.email "${BASH_REMATCH[2]}"
           : > push-list.txt
           while read -r TOOL OLD NEW; do
             # Fail closed: the pin must still match the inventory's reading,
