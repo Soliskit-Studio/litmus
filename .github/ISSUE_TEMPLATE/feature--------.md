@@ -6,7 +6,7 @@ labels: Enhancement
 
 ---
 
-Tell us what you want litmus to do. More detail helps.
+Describe what you want litmus to do. More detail helps.
 
 ### How it could work
 
