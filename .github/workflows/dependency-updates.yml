@@ -35,13 +35,8 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: dependency-updates${{ github.ref != 'refs/heads/main' && format('-{0}', github.ref) || '' }}
-  cancel-in-progress: false
-
 jobs:
   inventory-and-verify:
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # Read-only on purpose: this job installs and executes the newly fetched
@@ -55,6 +50,12 @@ jobs:
       mypy_old: ${{ steps.inv.outputs.mypy_old }}
       mypy_new: ${{ steps.inv.outputs.mypy_new }}
     steps:
+      - name: Require exact protected main
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$GITHUB_REF" = refs/heads/main ]
+          [ "$GITHUB_REF_PROTECTED" = true ]
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
@@ -110,7 +111,7 @@ jobs:
 
   record-candidates:
     needs: inventory-and-verify
-    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -130,6 +131,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          [ "$GITHUB_EVENT_NAME" = schedule ]
+          [ "$GITHUB_REF" = refs/heads/main ]
+          [ "$GITHUB_REF_PROTECTED" = true ]
           [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]
           python3 - <<'PY'
           import hashlib
@@ -185,7 +189,10 @@ jobs:
 
   publish:
     needs: inventory-and-verify
-    if: github.ref == 'refs/heads/main' && needs.inventory-and-verify.outputs.update_available == 'true'
+    if: needs.inventory-and-verify.outputs.update_available == 'true'
+    concurrency:
+      group: dependency-updates-publish
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # The push below authenticates with DEP_UPDATE_PUSH_TOKEN, so the job's
@@ -198,11 +205,21 @@ jobs:
       MYPY_OLD: ${{ needs.inventory-and-verify.outputs.mypy_old }}
       MYPY_NEW: ${{ needs.inventory-and-verify.outputs.mypy_new }}
     steps:
-      # Trusted publication checkout: a fresh, pinned checkout of
-      # origin/main. Nothing from the inventory job's runner is reused.
+      # Trust only the original inventory commit, still current on main.
+      # Nothing from the inventory job's runner is reused.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Confirm the inventory still matches exact protected main
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$GITHUB_REF" = refs/heads/main ]
+          [ "$GITHUB_REF_PROTECTED" = true ]
+          read -r MAIN_SHA _ < <(git ls-remote --exit-code --heads origin refs/heads/main)
+          [ "$MAIN_SHA" = "$GITHUB_SHA" ]
+          [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]
       - name: Validate the inventory outputs
         shell: bash
         run: |
@@ -245,7 +262,7 @@ jobs:
             COUNT=$(grep -cF "pip install ${TOOL}==${OLD}" .github/workflows/test.yml)
             [ "$COUNT" = "1" ] || { echo "${TOOL} pin moved since inventory; restart the run"; exit 1; }
             BRANCH="maintenance/deps-$(date +%Y%m%d)-${TOOL}-${NEW}"
-            git checkout -b "$BRANCH" origin/main
+            git checkout -b "$BRANCH" "$GITHUB_SHA"
             TOOL="$TOOL" OLD="$OLD" NEW="$NEW" python3 - <<'PY'
           import os
           import pathlib
@@ -284,9 +301,14 @@ jobs:
           # Fail closed here: this step is the only place the token exists.
           [ -n "$GH_TOKEN" ] || { echo "::error::DEP_UPDATE_PUSH_TOKEN repository secret must be set; the default workflow token cannot push workflow file changes."; exit 1; }
           while read -r BRANCH; do
-            if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
-              echo "$BRANCH is already published; nothing to push"
+            read -r MAIN_SHA _ < <(git ls-remote --exit-code --heads origin refs/heads/main)
+            [ "$MAIN_SHA" = "$GITHUB_SHA" ] || { echo "main changed; wait for a fresh inventory"; exit 1; }
+            SUFFIX="${BRANCH#maintenance/deps-????????-}"
+            if git ls-remote --exit-code --heads origin "refs/heads/maintenance/deps-????????-${SUFFIX}"; then
+              echo "This pin candidate is already published; nothing to push"
             else
+              STATUS=$?
+              [ "$STATUS" -eq 2 ] || exit "$STATUS"
               .github/scripts/push-branch.sh "$BRANCH"
             fi
           done < push-list.txt
