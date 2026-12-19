@@ -19,6 +19,9 @@ name: Dependency updates
 # the repository owner's automation so the full pull_request check gate runs
 # natively.
 #
+# The read-only record job is a shadow handoff. The existing publish job
+# is still the only scheduled writer; the shadow record does not publish.
+#
 # Design: ruff and mypy are pinned exact in .github/workflows/test.yml, and
 # PyPI's JSON API names the latest release of each, so no version parsing
 # decides what is "compatible". Each tool updates on its own branch so one
@@ -53,6 +56,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
@@ -103,9 +107,83 @@ jobs:
             } >> "$GITHUB_OUTPUT"
           done
 
+  record-candidates:
+    needs: inventory-and-verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      UPDATE_AVAILABLE: ${{ needs.inventory-and-verify.outputs.update_available }}
+      RUFF_OLD: ${{ needs.inventory-and-verify.outputs.ruff_old }}
+      RUFF_NEW: ${{ needs.inventory-and-verify.outputs.ruff_new }}
+      MYPY_OLD: ${{ needs.inventory-and-verify.outputs.mypy_old }}
+      MYPY_NEW: ${{ needs.inventory-and-verify.outputs.mypy_new }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Bind candidates to the exact checkout and pin edits
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          pin_path = ".github/workflows/test.yml"
+          original = Path(pin_path).read_bytes()
+          original_digest = hashlib.sha256(original).hexdigest()
+          candidates = []
+          version = re.compile(rb"(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}")
+          for tool in ("ruff", "mypy"):
+              old = os.environ[tool.upper() + "_OLD"].encode("ascii")
+              new = os.environ[tool.upper() + "_NEW"].encode("ascii")
+              pin = re.compile(rb"(?m)^([ ]+- run: pip install " + tool.encode() + rb"==)([^\n]*)$")
+              matches = list(pin.finditer(original))
+              if len(matches) != 1 or not version.fullmatch(matches[0][2]):
+                  raise SystemExit(f"{tool}: expected exactly one exact version pin")
+              if not old and not new:
+                  continue
+              if not version.fullmatch(old) or not version.fullmatch(new):
+                  raise SystemExit(f"{tool}: invalid inventory version pair")
+              if tuple(map(int, new.split(b"."))) <= tuple(map(int, old.split(b"."))):
+                  raise SystemExit(f"{tool}: refusing a non-forward update")
+              match = matches[0]
+              if match[2] != old:
+                  raise SystemExit(f"{tool}: inventory pin does not match the checkout")
+              edited = original[:match.start(2)] + new + original[match.end(2):]
+              candidates.append({
+                  "tool": tool, "old": old.decode(), "new": new.decode(), "path": pin_path,
+                  "base_file_sha256": original_digest,
+                  "result_file_sha256": hashlib.sha256(edited).hexdigest(),
+              })
+
+          if os.environ["UPDATE_AVAILABLE"] != str(bool(candidates)).lower():
+              raise SystemExit("inventory update flag and version pairs disagree")
+
+          record = {
+              "schema_version": 1,
+              "repository": os.environ["GITHUB_REPOSITORY"],
+              "feed": "dependency-updates",
+              "base_sha": os.environ["GITHUB_SHA"],
+              "workflow_sha": os.environ["GITHUB_WORKFLOW_SHA"],
+              "run_id": int(os.environ["GITHUB_RUN_ID"]),
+              "run_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]),
+              "candidates": candidates,
+          }
+          payload = json.dumps(record, sort_keys=True, separators=(",", ":")).encode("ascii")
+          print("DEPENDENCY_CANDIDATES_V1", hashlib.sha256(payload).hexdigest(), payload.decode("ascii"))
+          PY
+
   publish:
     needs: inventory-and-verify
-    if: needs.inventory-and-verify.outputs.update_available == 'true'
+    if: github.ref == 'refs/heads/main' && needs.inventory-and-verify.outputs.update_available == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # The push below authenticates with DEP_UPDATE_PUSH_TOKEN, so the job's
