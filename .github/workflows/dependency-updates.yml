@@ -19,8 +19,8 @@ name: Dependency updates
 # the repository owner's automation so the full pull_request check gate runs
 # natively.
 #
-# The read-only record job is a shadow handoff. The existing publish job
-# is still the only scheduled writer; the shadow record does not publish.
+# The read-only record job observes scheduled runs on main. The existing
+# publish job is still the only scheduled writer.
 #
 # Design: ruff and mypy are pinned exact in .github/workflows/test.yml, and
 # PyPI's JSON API names the latest release of each, so no version parsing
@@ -36,11 +36,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: dependency-updates
+  group: dependency-updates${{ github.ref != 'refs/heads/main' && format('-{0}', github.ref) || '' }}
   cancel-in-progress: false
 
 jobs:
   inventory-and-verify:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # Read-only on purpose: this job installs and executes the newly fetched
@@ -109,6 +110,7 @@ jobs:
 
   record-candidates:
     needs: inventory-and-verify
+    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
