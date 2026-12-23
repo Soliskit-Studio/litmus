@@ -1047,6 +1047,55 @@ class RecorderRegressions(unittest.TestCase):
         self.assertEqual(status, 128 + signal.SIGINT, err)
         self.assertEqual(list(self.root.iterdir()), [])
 
+    def test_staging_cleanup_preserves_failure_before_the_mask(self) -> None:
+        import recorder
+
+        receipt = self.root / "r.json"
+        missing = self.root / "no-command"
+        real_cleanup = recorder._clean_failed_staging
+
+        def cleanup(staging: str) -> None:
+            signal.raise_signal(signal.SIGTERM)
+            real_cleanup(staging)
+
+        with patch.object(recorder, "_clean_failed_staging", cleanup):
+            status, err = self.main(receipt, str(missing))
+        self.assertEqual(status, 1)
+        self.assertIn(str(missing), json.loads(err)["error"])
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_staging_cleanup_preserves_failure_through_multiple_signals(self) -> None:
+        receipt = self.root / "r.json"
+        missing = self.root / "no-command"
+        real_remove = shutil.rmtree
+
+        def remove(path: str, *args: Any, **kwargs: Any) -> None:
+            signal.raise_signal(signal.SIGHUP)
+            signal.raise_signal(signal.SIGTERM)
+            real_remove(path, *args, **kwargs)
+
+        with patch.object(shutil, "rmtree", remove):
+            status, err = self.main(receipt, str(missing))
+        self.assertEqual(status, 1)
+        self.assertIn(str(missing), json.loads(err)["error"])
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_staging_failure_report_survives_a_later_signal(self) -> None:
+        import recorder
+
+        receipt = self.root / "r.json"
+        missing = self.root / "no-command"
+
+        def report(*args: Any, **kwargs: Any) -> None:
+            signal.raise_signal(signal.SIGTERM)
+            print(*args, **kwargs)
+
+        with patch.object(recorder, "print", report, create=True):
+            status, err = self.main(receipt, str(missing))
+        self.assertEqual(status, 1)
+        self.assertIn(str(missing), json.loads(err)["error"])
+        self.assertEqual(list(self.root.iterdir()), [])
+
     def test_staging_cleanup_warning_preserves_the_original_error(self) -> None:
         receipt = self.root / "r.json"
         missing = self.root / "no-command"

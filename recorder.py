@@ -102,6 +102,10 @@ _published: str | None = None
 def _raise_interrupted(signum: int, _frame: object) -> None:
     if _live_group is not None:
         _kill_group(_live_group)
+    elif sys.exc_info()[1] is not None:
+        # Once an error is being handled and no run is live, interrupts
+        # cannot replace it or stop the recorder from reporting it.
+        return
     raise Interrupted(signum)
 
 
@@ -285,11 +289,7 @@ def _clean_failed_staging(staging: str) -> None:
         except OSError:
             pass
     finally:
-        try:
-            signal.pthread_sigmask(signal.SIG_SETMASK, mask)
-        except Interrupted:
-            # A signal delivered on unmask does not replace the first error.
-            pass
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
 
 
 def _run_and_publish(
