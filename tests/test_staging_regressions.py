@@ -1198,6 +1198,65 @@ class RecorderRegressions(unittest.TestCase):
         self.assertTrue(receipt.exists())
         self.assertIn("staging cleanup failed after publish", err)
 
+    def test_interrupt_during_postpublish_warning_reports_publication(self) -> None:
+        import recorder
+
+        receipt = self.root / "r.json"
+        real_rmdir = os.rmdir
+        failed = False
+
+        def remove(path: str, *args: Any, **kwargs: Any) -> None:
+            nonlocal failed
+            if not failed and str(path).startswith(str(self.root / ".receipt-")):
+                failed = True
+                raise OSError(errno.EIO, "could not remove staging")
+            real_rmdir(path, *args, **kwargs)
+
+        def report(*args: Any, **kwargs: Any) -> None:
+            if str(args[0]).startswith("warning: staging cleanup failed after publish"):
+                signal.raise_signal(signal.SIGTERM)
+            print(*args, **kwargs)
+
+        with (
+            patch.object(os, "rmdir", remove),
+            patch.object(recorder, "print", report, create=True),
+        ):
+            status, err = self.main(receipt, "true")
+        self.assertEqual(status, 128 + signal.SIGTERM, err)
+        self.assertTrue(receipt.exists())
+        self.assertTrue((self.root / "r.json.log").exists())
+        self.assertIn("receipt was published", err)
+
+    def test_interrupt_after_staging_removal_does_not_warn(self) -> None:
+        receipt = self.root / "r.json"
+        real_rmdir = os.rmdir
+
+        def remove(path: str, *args: Any, **kwargs: Any) -> None:
+            real_rmdir(path, *args, **kwargs)
+            if str(path).startswith(str(self.root / ".receipt-")):
+                signal.raise_signal(signal.SIGTERM)
+
+        with patch.object(os, "rmdir", remove):
+            status, err = self.main(receipt, "true")
+        self.assertEqual(status, 128 + signal.SIGTERM, err)
+        self.assertEqual(
+            sorted(p.name for p in self.root.iterdir()), ["r.json", "r.json.log"]
+        )
+        self.assertIn("receipt was published", err)
+        self.assertNotIn("staging cleanup incomplete", err)
+
+    def test_missing_staging_entry_warns_if_the_root_remains(self) -> None:
+        receipt = self.root / "r.json"
+        missing = self.root / "no-command"
+        with patch.object(
+            shutil, "rmtree", side_effect=FileNotFoundError("missing entry")
+        ):
+            status, err = self.main(receipt, str(missing))
+        self.assertEqual(status, 1)
+        self.assertIn("staging cleanup incomplete", err)
+        self.assertIn(str(missing), json.loads(err.splitlines()[-1])["error"])
+        self.assertTrue(any(self.root.glob(".receipt-*")))
+
     def test_record_leaves_no_descriptor_open(self) -> None:
         import recorder
 

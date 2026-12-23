@@ -102,10 +102,12 @@ _published: str | None = None
 def _raise_interrupted(signum: int, _frame: object) -> None:
     if _live_group is not None:
         _kill_group(_live_group)
-    elif sys.exc_info()[1] is not None:
-        # Once an error is being handled and no run is live, interrupts
-        # cannot replace it or stop the recorder from reporting it.
-        return
+    else:
+        error = sys.exc_info()[1]
+        # Keep the first failure, including a first interrupt after publish.
+        # A post-publish cleanup warning alone is not a failed recording.
+        if isinstance(error, Interrupted) or (_published is None and error is not None):
+            return
     raise Interrupted(signum)
 
 
@@ -235,6 +237,8 @@ def record(
     """Run argv once and publish the pair by two atomic no-overwrite
     hard links, log first then receipt. Returns the receipt dict.
     Raises on any recorder-level failure; no receipt is published then."""
+    global _published
+    _published = None
     receipt_path = os.path.abspath(receipt_path)
     parent = os.path.dirname(receipt_path)
     receipt_name = os.path.basename(receipt_path)
@@ -284,6 +288,14 @@ def _clean_failed_staging(staging: str) -> None:
     try:
         shutil.rmtree(staging)
     except OSError as error:
+        if isinstance(error, FileNotFoundError):
+            try:
+                os.lstat(staging)
+            except FileNotFoundError:
+                # An interrupt can arrive just after successful removal.
+                return
+            except OSError:
+                pass
         try:
             print(f"warning: staging cleanup incomplete: {error}", file=sys.stderr)
         except OSError:
