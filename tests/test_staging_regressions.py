@@ -1050,7 +1050,9 @@ class RecorderRegressions(unittest.TestCase):
     def test_staging_cleanup_warning_preserves_the_original_error(self) -> None:
         receipt = self.root / "r.json"
         missing = self.root / "no-command"
-        with patch.object(shutil, "rmtree", side_effect=OSError("cannot remove folder")):
+        with patch.object(
+            shutil, "rmtree", side_effect=OSError("cannot remove folder")
+        ):
             status, err = self.main(receipt, str(missing))
         self.assertIn("staging cleanup incomplete", err)
         self.assertIn("cannot remove folder", err)
