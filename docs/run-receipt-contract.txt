@@ -77,6 +77,9 @@ GUARANTEES
 - Failed start. A command that cannot start publishes no receipt
   and no log, and the recorder attempts to remove its staging folder
   before reporting the original start error.
+- No staging left. Any other failure before the receipt link,
+  including an interrupt or a refused link, also removes the staging
+  folder before the error is reported.
 - Interrupt. SIGINT, SIGTERM or SIGHUP sent to the recorder while the
   run is live sends a real SIGKILL to the run's whole process group;
   no receipt is published and the recorder exits 128 plus the signal

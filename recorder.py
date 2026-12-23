@@ -231,7 +231,6 @@ def record(
     """Run argv once and publish the pair by two atomic no-overwrite
     hard links, log first then receipt. Returns the receipt dict.
     Raises on any recorder-level failure; no receipt is published then."""
-    global _live_group, _published
     receipt_path = os.path.abspath(receipt_path)
     parent = os.path.dirname(receipt_path)
     receipt_name = os.path.basename(receipt_path)
@@ -251,6 +250,39 @@ def record(
     commit, worktree_clean = resolve_commit(cwd, commit_override)
 
     staging = tempfile.mkdtemp(prefix=".receipt-", dir=parent)
+    try:
+        return _run_and_publish(
+            staging,
+            receipt_path,
+            argv,
+            cwd,
+            timeout_seconds,
+            live_output,
+            commit,
+            worktree_clean,
+        )
+    except BaseException:
+        # Any failure before publication removes the staging folder, so no
+        # unpublished log or receipt is left behind. The published pair is
+        # its own hard links, so this never removes it.
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+
+
+def _run_and_publish(
+    staging: str,
+    receipt_path: str,
+    argv: list[str],
+    cwd: str,
+    timeout_seconds: float | None,
+    live_output: LocalMirror | None,
+    commit: str,
+    worktree_clean: bool | None,
+) -> Receipt:
+    global _live_group, _published
+    parent = os.path.dirname(receipt_path)
+    receipt_name = os.path.basename(receipt_path)
+    log_name = receipt_name + LOG_SUFFIX
     staged_log = os.path.join(staging, log_name)
     staged_receipt = os.path.join(staging, receipt_name)
 
@@ -273,7 +305,6 @@ def record(
             )
         except BaseException:
             signal.pthread_sigmask(signal.SIG_SETMASK, mask)
-            shutil.rmtree(staging, ignore_errors=True)
             raise
         _live_group = proc.pid  # still masked: no handler runs before this
         try:
