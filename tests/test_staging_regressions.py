@@ -85,6 +85,62 @@ class StagingRegressions(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(sorted(os.listdir(repo)), before)
 
+    def _recorded_repo(self) -> Path:
+        repo = self.root / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(repo),
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@example.invalid",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "base",
+            ],
+            check=True,
+        )
+        return repo
+
+    def _record(self, repo: Path, script: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                sys.executable,
+                str(Path(__file__).resolve().parent.parent / "recorder.py"),
+                str(repo / "rc.json"),
+                "--cwd",
+                str(repo),
+                "--",
+                "sh",
+                "-c",
+                script,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_interrupted_run_leaves_no_staging_folder(self) -> None:
+        repo = self._recorded_repo()
+        before = sorted(os.listdir(repo))
+        result = self._record(repo, "echo output; kill -INT $PPID; sleep 5")
+        self.assertEqual(result.returncode, 128 + signal.SIGINT)
+        self.assertEqual(sorted(os.listdir(repo)), before)
+
+    def test_refused_receipt_link_leaves_no_staging_folder(self) -> None:
+        repo = self._recorded_repo()
+        before = sorted(os.listdir(repo))
+        result = self._record(repo, "echo output; touch rc.json")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(sorted(os.listdir(repo)), sorted([*before, "rc.json"]))
+        self.assertEqual((repo / "rc.json").read_bytes(), b"")
+
     def test_unreadable_entry_does_not_erase_earlier_or_later_results(self) -> None:
         for name in (".staging-a", ".staging-b", ".staging-c"):
             path = self.root / name
