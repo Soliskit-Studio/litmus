@@ -249,8 +249,14 @@ def record(
         raise ValueError(f"working directory not found: {cwd}")
     commit, worktree_clean = resolve_commit(cwd, commit_override)
 
-    staging = tempfile.mkdtemp(prefix=".receipt-", dir=parent)
+    staging = None
     try:
+        mask = signal.pthread_sigmask(signal.SIG_BLOCK, INTERRUPT_SIGNALS)
+        try:
+            staging = tempfile.mkdtemp(prefix=".receipt-", dir=parent)
+        finally:
+            # A pending interrupt raises inside the cleanup handler.
+            signal.pthread_sigmask(signal.SIG_SETMASK, mask)
         return _run_and_publish(
             staging,
             receipt_path,
@@ -262,11 +268,28 @@ def record(
             worktree_clean,
         )
     except BaseException:
-        # Any failure before publication removes the staging folder, so no
-        # unpublished log or receipt is left behind. The published pair is
-        # its own hard links, so this never removes it.
-        shutil.rmtree(staging, ignore_errors=True)
+        if staging is not None:
+            _clean_failed_staging(staging)
         raise
+
+
+def _clean_failed_staging(staging: str) -> None:
+    # Do not let a second interrupt cut removal short. Keep the published
+    # paths untouched and the original failure primary.
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, INTERRUPT_SIGNALS)
+    try:
+        shutil.rmtree(staging)
+    except OSError as error:
+        try:
+            print(f"warning: staging cleanup incomplete: {error}", file=sys.stderr)
+        except OSError:
+            pass
+    finally:
+        try:
+            signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+        except Interrupted:
+            # A signal delivered on unmask does not replace the first error.
+            pass
 
 
 def _run_and_publish(

@@ -1020,6 +1020,44 @@ class RecorderRegressions(unittest.TestCase):
             if run and not _gone(run, 0):
                 os.killpg(run, signal.SIGKILL)
 
+    def test_staging_acquisition_interrupt_removes_the_folder(self) -> None:
+        receipt = self.root / "r.json"
+        real_mkdtemp = tempfile.mkdtemp
+
+        def allocate(*, prefix: str, dir: str) -> str:
+            staging = real_mkdtemp(prefix=prefix, dir=dir)
+            signal.raise_signal(signal.SIGINT)
+            return staging
+
+        with patch.object(tempfile, "mkdtemp", allocate):
+            status, err = self.main(receipt, "true")
+        self.assertEqual(status, 128 + signal.SIGINT, err)
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_staging_cleanup_finishes_when_interrupted_again(self) -> None:
+        receipt = self.root / "r.json"
+        real_remove = shutil.rmtree
+
+        def remove(path: str, *args: Any, **kwargs: Any) -> None:
+            signal.raise_signal(signal.SIGTERM)
+            real_remove(path, *args, **kwargs)
+
+        with patch.object(shutil, "rmtree", remove):
+            status, err = self.main(receipt, "sh", "-c", "kill -INT $PPID; sleep 5")
+        self.assertEqual(status, 128 + signal.SIGINT, err)
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_staging_cleanup_warning_preserves_the_original_error(self) -> None:
+        receipt = self.root / "r.json"
+        missing = self.root / "no-command"
+        with patch.object(shutil, "rmtree", side_effect=OSError("cannot remove folder")):
+            status, err = self.main(receipt, str(missing))
+        self.assertIn("staging cleanup incomplete", err)
+        self.assertIn("cannot remove folder", err)
+        self.assertEqual(status, 1)
+        self.assertIn(str(missing), json.loads(err.splitlines()[-1])["error"])
+        self.assertFalse(receipt.exists())
+
     def test_ignore_files_outside_the_repository_hide_no_untracked_file(self) -> None:
         excludes = self.root / "excludes"
         excludes.write_text("*.py\n")
