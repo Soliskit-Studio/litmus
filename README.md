@@ -54,7 +54,7 @@ pushes to main. The disk-heavy R10 check remains local.
 
 ## Requirements
 
-- Python 3, standard library only.
+- Python 3.10 or later, standard library only.
 - git, for the recorder to read HEAD and worktree state.
 - Node and npm, only for the diagnostic profiles that run Node or npm
   commands (the profiles name Node 26.13.0).
